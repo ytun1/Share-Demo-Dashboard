@@ -1,5 +1,27 @@
 # Changelog
 
+## [2025-11-24] - Weekly & Monthly Trend Analysis Support
+
+### Added
+- **query_generator.py**: Support for weekly and monthly time period aggregations
+  - New `_weekly_metric_trend_query()` for specific metrics by week (tax, tips, discounts)
+  - New `_monthly_metric_trend_query()` for specific metrics by month
+  - New `_weekly_trend_query()` for general revenue trends by week
+  - New `_monthly_trend_query()` for general revenue trends by month
+  - Automatic detection of "weekly", "by week", "w/w", "monthly", "by month" keywords
+
+### Changed
+- **query_generator.py**: Expanded trend detection to include weekly/monthly keywords alongside daily/trend/graph
+  - Now prioritizes time-period keywords to route to appropriate grouping function
+  - Uses SQLite string functions to convert YYYYMMDD format to proper date format
+
+### Supported Queries
+- "What's the weekly revenue like?" → Weekly revenue breakdown
+- "Show me monthly tax trends" → Monthly tax amounts
+- "Revenue by week" → Weekly revenue aggregation
+- "Monthly tips breakdown" → Monthly tips totals
+- And all variations with daily/weekly/monthly time periods
+
 ## [2025-11-24] - Inventory Date Formatting & Last Ordered Population
 
 ### Added
