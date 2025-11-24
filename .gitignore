@@ -46,3 +46,7 @@ yarn-error.log
 
 # Streamlit-specific
 .streamlit/
+
+# Un-ignore data directory for LFS tracking on this branch
+!data/
+!data/**
