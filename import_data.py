@@ -119,6 +119,8 @@ class DataImporter:
                 rows_imported = self._import_check_details(location_id, business_date, df)
             elif "TimeEntries" in file_name:
                 rows_imported = self._import_time_entries(location_id, business_date, df)
+            elif "AllItemsReport" in file_name:
+                rows_imported = self._import_all_items_report_csv(location_id, business_date, df)
 
             if rows_imported > 0:
                 self.db.log_import(location_id, business_date, "CSV", file_name, rows_imported)
@@ -173,9 +175,10 @@ class DataImporter:
 
         for _, row in df.iterrows():
             try:
-                order_time = str(row.get('order_time', '')) if pd.notna(row.get('order_time')) else None
-                order_type = str(row.get('order_type', '')) if pd.notna(row.get('order_type')) else 'UNKNOWN'
-                order_guid = str(row.get('order_guid', row.get('order_id', ''))) if pd.notna(row.get('order_guid')) else None
+                # Map actual CSV columns to database fields
+                order_guid = str(row.get('Order Id', row.get('order_id', ''))) if pd.notna(row.get('Order Id')) else None
+                order_time = str(row.get('Opened', '')) if pd.notna(row.get('Opened')) else None
+                order_type = str(row.get('Dining Options', row.get('Service', ''))) if pd.notna(row.get('Dining Options')) else 'UNKNOWN'
 
                 query = """
                     INSERT OR IGNORE INTO orders
@@ -189,15 +192,15 @@ class DataImporter:
                     order_guid,
                     order_time,
                     order_type,
-                    float(row.get('total_amount', 0)) if pd.notna(row.get('total_amount')) else 0,
-                    float(row.get('subtotal', 0)) if pd.notna(row.get('subtotal')) else 0,
-                    float(row.get('tax_amount', 0)) if pd.notna(row.get('tax_amount')) else 0,
-                    float(row.get('tip_amount', 0)) if pd.notna(row.get('tip_amount')) else 0,
-                    float(row.get('discount_amount', 0)) if pd.notna(row.get('discount_amount')) else 0,
+                    float(row.get('Total', 0)) if pd.notna(row.get('Total')) else 0,
+                    float(row.get('Amount', 0)) if pd.notna(row.get('Amount')) else 0,
+                    float(row.get('Tax', 0)) if pd.notna(row.get('Tax')) else 0,
+                    float(row.get('Tip', 0)) if pd.notna(row.get('Tip')) else 0,
+                    float(row.get('Discount Amount', 0)) if pd.notna(row.get('Discount Amount')) else 0,
                 ))
                 rows_imported += 1
             except Exception as e:
-                logger.debug(f"Skipping row in OrderDetails: {e}")
+                logger.warning(f"Skipping row in OrderDetails: {e}")
                 continue
 
         self.db.connection.commit()
@@ -249,7 +252,8 @@ class DataImporter:
 
         for _, row in df.iterrows():
             try:
-                order_guid = str(row.get('order_guid', row.get('order_id', ''))) if pd.notna(row.get('order_guid')) else None
+                # Map actual CSV columns to database fields
+                order_guid = str(row.get('Order Id')) if pd.notna(row.get('Order Id')) else None
 
                 # Get order_id from order_guid
                 order_id_query = "SELECT order_id FROM orders WHERE order_guid = ?"
@@ -262,15 +266,15 @@ class DataImporter:
                     """
                     cursor.execute(query, (
                         order_result[0],
-                        str(row.get('item_name', row.get('item', ''))) if pd.notna(row.get('item_name')) else '',
-                        str(row.get('category', '')) if pd.notna(row.get('category')) else '',
-                        int(row.get('quantity', 1)) if pd.notna(row.get('quantity')) else 1,
-                        float(row.get('unit_price', row.get('price', 0))) if pd.notna(row.get('unit_price')) else 0,
-                        float(row.get('total_price', 0)) if pd.notna(row.get('total_price')) else 0,
+                        str(row.get('Menu Item', '')) if pd.notna(row.get('Menu Item')) else '',
+                        str(row.get('Sales Category', '')) if pd.notna(row.get('Sales Category')) else '',
+                        int(row.get('Qty', 1)) if pd.notna(row.get('Qty')) else 1,
+                        float(row.get('Gross Price', 0)) if pd.notna(row.get('Gross Price')) else 0,
+                        float(row.get('Net Price', 0)) if pd.notna(row.get('Net Price')) else 0,
                     ))
                     rows_imported += 1
             except Exception as e:
-                logger.debug(f"Skipping row in ItemSelectionDetails: {e}")
+                logger.warning(f"Skipping row in ItemSelectionDetails: {e}")
                 continue
 
         self.db.connection.commit()
@@ -280,6 +284,60 @@ class DataImporter:
         """Import check details (similar to order details)."""
         # Similar to order details - implement based on your actual CSV structure
         return self._import_order_details(location_id, business_date, df)
+
+    def _import_all_items_report_csv(self, location_id: str, business_date: str, df: pd.DataFrame) -> int:
+        """Import all items report CSV and use it to generate inventory snapshot."""
+        if df.empty:
+            return 0
+
+        cursor = self.db.connection.cursor()
+        rows_imported = 0
+
+        for _, row in df.iterrows():
+            try:
+                item_name = str(row.get('Menu Item', '')) if pd.notna(row.get('Menu Item')) else ''
+                category = str(row.get('Menu Group', '')) if pd.notna(row.get('Menu Group')) else ''
+
+                if not item_name:
+                    continue
+
+                # Use Item Qty as current stock and estimate reorder level at 10% of avg daily qty
+                current_stock = float(row.get('Item Qty', 0)) if pd.notna(row.get('Item Qty')) else 0
+                reorder_level = max(10, current_stock * 0.1)  # 10% of current or minimum 10
+                unit_cost = float(row.get('Avg Price', 0)) if pd.notna(row.get('Avg Price')) else 0
+
+                # Get last ordered date from order history
+                cursor.execute("""
+                    SELECT MAX(o.business_date)
+                    FROM order_items oi
+                    JOIN orders o ON oi.order_id = o.order_id
+                    WHERE oi.item_name = ? AND o.location_id = ?
+                """, (item_name, location_id))
+                last_ordered_result = cursor.fetchone()
+                last_ordered = last_ordered_result[0] if last_ordered_result and last_ordered_result[0] else None
+
+                query = """
+                    INSERT OR IGNORE INTO inventory
+                    (location_id, item_name, category, current_stock, reorder_level, unit_cost, last_ordered, snapshot_date)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """
+                cursor.execute(query, (
+                    location_id,
+                    item_name,
+                    category,
+                    current_stock,
+                    reorder_level,
+                    unit_cost,
+                    last_ordered,
+                    business_date,
+                ))
+                rows_imported += 1
+            except Exception as e:
+                logger.debug(f"Skipping row in AllItemsReport CSV: {e}")
+                continue
+
+        self.db.connection.commit()
+        return rows_imported
 
     def _import_time_entries(self, location_id: str, business_date: str, df: pd.DataFrame) -> int:
         """Import time entries (staff hours)."""
@@ -325,8 +383,56 @@ class DataImporter:
             return 0
 
     def _import_all_items_report(self, location_id: str, business_date: str, file_path: Path) -> int:
-        """Import all items report (stub)."""
-        return 0
+        """Import all items report and use it to generate inventory snapshot."""
+        if not file_path.exists():
+            return 0
+
+        try:
+            df = pd.read_csv(file_path)
+            if df.empty:
+                return 0
+
+            cursor = self.db.connection.cursor()
+            rows_imported = 0
+
+            for _, row in df.iterrows():
+                try:
+                    item_name = str(row.get('Menu Item', '')) if pd.notna(row.get('Menu Item')) else ''
+                    category = str(row.get('Menu Group', '')) if pd.notna(row.get('Menu Group')) else ''
+
+                    if not item_name:
+                        continue
+
+                    # Use Item Qty as current stock and estimate reorder level at 10% of avg daily qty
+                    current_stock = float(row.get('Item Qty', 0)) if pd.notna(row.get('Item Qty')) else 0
+                    reorder_level = max(10, current_stock * 0.1)  # 10% of current or minimum 10
+                    unit_cost = float(row.get('Avg Price', 0)) if pd.notna(row.get('Avg Price')) else 0
+
+                    query = """
+                        INSERT INTO inventory
+                        (location_id, item_name, category, current_stock, reorder_level, unit_cost, snapshot_date)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """
+                    cursor.execute(query, (
+                        location_id,
+                        item_name,
+                        category,
+                        current_stock,
+                        reorder_level,
+                        unit_cost,
+                        business_date,
+                    ))
+                    rows_imported += 1
+                except Exception as e:
+                    logger.debug(f"Skipping row in AllItemsReport: {e}")
+                    continue
+
+            self.db.connection.commit()
+            return rows_imported
+
+        except Exception as e:
+            logger.warning(f"Error importing AllItemsReport: {e}")
+            return 0
 
     def _import_cash_entries(self, location_id: str, business_date: str, file_path: Path) -> int:
         """Import cash entries (stub)."""
