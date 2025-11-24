@@ -1,6 +1,6 @@
 # Changelog
 
-## [2025-11-24] - Inventory Last Ordered Field Population
+## [2025-11-24] - Inventory Date Formatting & Last Ordered Population
 
 ### Added
 - **import_data.py**: Logic to populate `last_ordered` field by querying order history
@@ -8,10 +8,14 @@
   - Successfully populated 85% of inventory items (items not ordered have NULL value)
   - Items with no order history (e.g., discontinued items, never-ordered menu items) remain NULL
 
+### Changed
+- **database.py**: Format `last_ordered` as MM/DD/YYYY in inventory queries
+- **app.py**: Improved inventory column header from 'last_ordered' to 'Last Ordered'
+
 ### Fixed
 - **inventory table**: `last_ordered` field now contains accurate order dates instead of always being NULL
   - Previous: All 2,779 inventory records had last_ordered = None
-  - Current: 2,361 items (85%) show actual last order dates, 418 items (15%) with NULL indicate never-ordered items
+  - Current: 2,361 items (85%) show actual last order dates in MM/DD/YYYY format, 418 items (15%) with NULL indicate never-ordered items
 
 ## [2025-11-24] - UI Navigation Redesign & Branding Update
 
