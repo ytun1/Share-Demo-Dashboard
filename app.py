@@ -416,8 +416,8 @@ def main():
             fig_comparison.update_layout(
                 title="Revenue vs Orders",
                 xaxis=dict(title='Date'),
-                yaxis=dict(title='Revenue ($)', titlefont=dict(color='#ff6b35'), tickfont=dict(color='#ff6b35')),
-                yaxis2=dict(title='Orders', titlefont=dict(color='#004e89'), tickfont=dict(color='#004e89'), overlaying='y', side='right'),
+                yaxis=dict(title='Revenue ($)', title_font=dict(color='#ff6b35'), tickfont=dict(color='#ff6b35')),
+                yaxis2=dict(title='Orders', title_font=dict(color='#004e89'), tickfont=dict(color='#004e89'), overlaying='y', side='right'),
                 hovermode='x unified',
                 height=400
             )
