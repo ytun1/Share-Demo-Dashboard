@@ -15,12 +15,14 @@
   - Now prioritizes time-period keywords to route to appropriate grouping function
   - Uses SQLite string functions to convert YYYYMMDD format to proper date format
 
-### Supported Queries
-- "What's the weekly revenue like?" → Weekly revenue breakdown
-- "Show me monthly tax trends" → Monthly tax amounts
-- "Revenue by week" → Weekly revenue aggregation
-- "Monthly tips breakdown" → Monthly tips totals
-- And all variations with daily/weekly/monthly time periods
+### Impact & Examples
+- Natural language queries now support multiple time periods for flexible analysis
+- Users can ask questions with different granularities:
+  - Daily: "Show me daily revenue" → Daily breakdown (32 rows)
+  - Weekly: "What's the weekly revenue like?" → Weekly breakdown (5 rows)
+  - Monthly: "Show me monthly tax trends" → Monthly breakdown (2 rows)
+- All metric types work with all time periods (revenue, tax, tips, discounts)
+- Query results include appropriate aggregations (count, sum, average)
 
 ## [2025-11-24] - Inventory Date Formatting & Last Ordered Population
 
