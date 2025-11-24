@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 import plotly.express as px
 import plotly.graph_objects as go
 from database import DatabaseManager, DB_PATH
+from query_generator import QueryGenerator
 import logging
 
 # Configure logging
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 # Page configuration
 st.set_page_config(
     page_title="DoughZone Analytics",
-    page_icon="🍕",
+    page_icon="🥟",
     layout="wide",
     initial_sidebar_state="expanded"
 )
@@ -42,6 +43,46 @@ st.markdown("""
         color: #808080;
         margin-bottom: 10px;
     }
+    /* Sidebar enlargement */
+    [data-testid="stSidebarNav"] {
+        font-size: 1.2em;
+    }
+    [data-testid="stSidebarContent"] {
+        font-size: 1.2em;
+    }
+    .stRadio > label > div {
+        font-size: 1.2em !important;
+    }
+    .stSelectbox > div > div > div {
+        font-size: 1.2em !important;
+    }
+    .stSubheader {
+        font-size: 1.2em !important;
+    }
+    /* Remove radio button bullet points */
+    .stRadio > div > label > span:first-child {
+        display: none !important;
+        width: 0 !important;
+    }
+    /* Hide all SVG elements in radio buttons */
+    div[role="radiogroup"] svg,
+    .stRadio svg {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+    }
+    /* Remove spacing left by hidden radio indicators */
+    .stRadio > div > label {
+        padding-left: 0 !important;
+        gap: 0.75rem !important;
+        margin-left: 0 !important;
+    }
+    /* Target the div that contains the radio circle - first div child only */
+    .stRadio > div > label > div:first-of-type {
+        display: none !important;
+        width: 0 !important;
+        margin: 0 !important;
+    }
     </style>
 """, unsafe_allow_html=True)
 
@@ -50,7 +91,7 @@ st.markdown("""
 def get_db():
     """Get database connection (cached for entire session)."""
     db = DatabaseManager()
-    db.connect()
+    db.connect(check_same_thread=False)
     db.create_schema()
     return db
 
@@ -65,9 +106,69 @@ def format_number(value):
     return f"{value:,.0f}" if value else "0"
 
 
+def format_date_display(date_str):
+    """Convert YYYYMMDD to MM/DD/YYYY format."""
+    if not date_str or len(date_str) != 8:
+        return date_str
+    try:
+        return f"{date_str[4:6]}/{date_str[6:8]}/{date_str[0:4]}"
+    except:
+        return date_str
+
+
+def _display_query_visualization(df: pd.DataFrame, description: str):
+    """Create visualizations for query results."""
+    if df.empty:
+        return
+
+    numeric_cols = df.select_dtypes(include=['number']).columns.tolist()
+    string_cols = df.select_dtypes(include=['object']).columns.tolist()
+
+    # Timeline/Trend charts
+    if 'date' in df.columns and len(numeric_cols) > 0:
+        col1, col2 = st.columns(2) if len(numeric_cols) > 1 else (st.columns(1)[0], None)
+
+        with col1:
+            metric = numeric_cols[0]
+            fig = px.line(
+                df,
+                x='date',
+                y=metric,
+                markers=True,
+                title=f"{metric.title()} Over Time"
+            )
+            fig.update_layout(height=300, hovermode='x unified')
+            st.plotly_chart(fig, use_container_width=True)
+
+        if col2 and len(numeric_cols) > 1:
+            with col2:
+                metric = numeric_cols[1]
+                fig = px.bar(
+                    df,
+                    x='date',
+                    y=metric,
+                    title=f"{metric.title()} Over Time"
+                )
+                fig.update_layout(height=300)
+                st.plotly_chart(fig, use_container_width=True)
+
+    # Category comparisons
+    elif string_cols and numeric_cols:
+        for metric in numeric_cols[:2]:
+            fig = px.bar(
+                df.sort_values(metric, ascending=False),
+                y=string_cols[0],
+                x=metric,
+                orientation='h',
+                title=f"{string_cols[0].title()} by {metric.title()}"
+            )
+            fig.update_layout(height=400)
+            st.plotly_chart(fig, use_container_width=True)
+
+
 def main():
     # Header
-    st.title("🍕 DoughZone Analytics Dashboard")
+    st.title("🥟 DoughZone Analytics Dashboard")
     st.markdown("Real-time restaurant analytics and insights")
 
     # Database connection
@@ -99,25 +200,54 @@ def main():
         st.error(f"Error loading dates: {e}")
         return
 
+    # Create display labels for dates (MM/DD/YYYY format)
+    date_display_map = {date_str: format_date_display(date_str) for date_str in available_dates}
+    date_display_labels = [date_display_map[date_str] for date_str in available_dates]
+
     # Date range selector
     st.sidebar.subheader("Date Range")
     col1, col2 = st.sidebar.columns(2)
 
     with col1:
-        start_date = st.selectbox(
+        start_date_idx = st.selectbox(
             "Start Date",
-            available_dates,
+            range(len(available_dates)),
             index=min(len(available_dates) - 1, 29),  # Default to 30 days ago if available
+            format_func=lambda i: date_display_labels[i],
             key="start_date"
         )
+        start_date = available_dates[start_date_idx]
 
     with col2:
-        end_date = st.selectbox(
+        end_date_idx = st.selectbox(
             "End Date",
-            available_dates,
+            range(len(available_dates)),
             index=0,  # Default to most recent
+            format_func=lambda i: date_display_labels[i],
             key="end_date"
         )
+        end_date = available_dates[end_date_idx]
+
+    # Sidebar Navigation
+    st.sidebar.divider()
+    st.sidebar.subheader("📄 Pages")
+
+    if st.sidebar.button("🤖 Ask Data a Question", use_container_width=True, key="btn_ask"):
+        st.session_state.page = "🤖 Ask Data a Question"
+    if st.sidebar.button("📈 Overview", use_container_width=True, key="btn_overview"):
+        st.session_state.page = "📈 Overview"
+    if st.sidebar.button("💰 Sales Analytics", use_container_width=True, key="btn_sales"):
+        st.session_state.page = "💰 Sales Analytics"
+    if st.sidebar.button("🍔 Menu Performance", use_container_width=True, key="btn_menu"):
+        st.session_state.page = "🍔 Menu Performance"
+    if st.sidebar.button("📦 Inventory", use_container_width=True, key="btn_inv"):
+        st.session_state.page = "📦 Inventory"
+
+    # Initialize session state for page
+    if "page" not in st.session_state:
+        st.session_state.page = "🤖 Ask Data a Question"
+
+    page = st.session_state.page
 
     # Load data
     try:
@@ -130,11 +260,69 @@ def main():
         logger.error(f"Data load error: {e}", exc_info=True)
         return
 
-    # Main content tabs
-    tab1, tab2, tab3, tab4 = st.tabs(["📈 Overview", "💰 Sales Analytics", "🍔 Menu Performance", "📦 Inventory"])
+    # PAGE 1: ASK DATA A QUESTION
+    if page == "🤖 Ask Data a Question":
+        st.subheader("🤖 Ask Data a Question")
+        st.markdown("Ask a natural language question about your data, and we'll generate the SQL query to answer it.")
 
-    # TAB 1: OVERVIEW
-    with tab1:
+        st.divider()
+
+        user_question = st.text_input(
+            "Ask a question about your data (e.g., 'What are the top 10 items by revenue?')",
+            placeholder="e.g., 'Show me daily revenue trends', 'What's the average order value?'",
+            key="user_question",
+            on_change=lambda: st.session_state.update(ask_triggered=True) if st.session_state.get("user_question") else None
+        )
+
+        ask_button = st.button("🔍 Ask", use_container_width=True)
+
+        # Check if query should be triggered (either button click or Enter key)
+        ask_triggered = ask_button or st.session_state.get("ask_triggered", False)
+        if ask_triggered:
+            st.session_state.ask_triggered = False
+
+        # Process natural language query
+        if ask_triggered and user_question:
+            with st.spinner("🔄 Generating query..."):
+                try:
+                    query_gen = QueryGenerator(db)
+
+                    # For inventory queries, use end_date instead of date range
+                    if any(word in user_question.lower() for word in ['inventory', 'stock', 'reorder']):
+                        query, description = query_gen.generate_query(user_question, selected_location, start_date, end_date)
+                        if query:
+                            cursor = db.execute(query, (selected_location, end_date))
+                        else:
+                            st.warning(description)
+                            query = None
+                    else:
+                        query, description = query_gen.generate_query(user_question, selected_location, start_date, end_date)
+                        if query:
+                            cursor = db.execute(query, (selected_location, start_date, end_date))
+                        else:
+                            st.warning(description)
+                            query = None
+
+                    if query:
+                        # Display results
+                        result_df = pd.DataFrame(cursor.fetchall(), columns=[desc[0] for desc in cursor.description])
+
+                        st.success(f"✅ {description}")
+                        st.dataframe(result_df, use_container_width=True, hide_index=True)
+
+                        # Show visualization if possible
+                        if len(result_df) > 0:
+                            _display_query_visualization(result_df, description)
+
+                        # Show the generated SQL
+                        with st.expander("📝 View Generated SQL"):
+                            st.code(query, language="sql")
+                except Exception as e:
+                    st.error(f"❌ Error executing query: {e}")
+                    logger.error(f"Query execution error: {e}", exc_info=True)
+
+    # PAGE 2: OVERVIEW
+    elif page == "📈 Overview":
         st.subheader("Summary Metrics")
 
         if not sales_data.empty:
@@ -203,8 +391,8 @@ def main():
                 # Group orders by hour (requires hour data in database)
                 st.info("Hour-level analysis requires additional data processing")
 
-    # TAB 2: SALES ANALYTICS
-    with tab2:
+    # PAGE 3: SALES ANALYTICS
+    elif page == "💰 Sales Analytics":
         st.subheader("Sales Trends")
 
         if not sales_data.empty:
@@ -270,8 +458,8 @@ def main():
                 )
                 st.plotly_chart(fig_discounts, use_container_width=True)
 
-    # TAB 3: MENU PERFORMANCE
-    with tab3:
+    # PAGE 4: MENU PERFORMANCE
+    elif page == "🍔 Menu Performance":
         st.subheader("Top Performing Items")
 
         if not menu_data.empty:
@@ -280,10 +468,11 @@ def main():
             with col1:
                 # Revenue by menu item
                 menu_sorted = menu_data.sort_values('revenue', ascending=True).tail(15)
-                fig_menu = px.barh(
+                fig_menu = px.bar(
                     menu_sorted,
-                    x='revenue',
                     y='item',
+                    x='revenue',
+                    orientation='h',
                     title="Top 15 Items by Revenue",
                     labels={'revenue': 'Revenue ($)', 'item': 'Item'}
                 )
@@ -292,10 +481,11 @@ def main():
             with col1:
                 # Order count by item
                 menu_by_orders = menu_data.sort_values('order_count', ascending=True).tail(15)
-                fig_orders = px.barh(
+                fig_orders = px.bar(
                     menu_by_orders,
-                    x='order_count',
                     y='item',
+                    x='order_count',
+                    orientation='h',
                     title="Top 15 Items by Order Count",
                     labels={'order_count': 'Orders', 'item': 'Item'}
                 )
@@ -314,8 +504,8 @@ def main():
         else:
             st.info("No menu data available for selected date range")
 
-    # TAB 4: INVENTORY
-    with tab4:
+    # PAGE 5: INVENTORY
+    elif page == "📦 Inventory":
         st.subheader(f"Inventory Status as of {end_date}")
 
         if not inventory_data.empty:
@@ -339,6 +529,8 @@ def main():
             st.subheader("Inventory Items")
             display_inventory = inventory_data.copy()
             display_inventory['unit_cost'] = display_inventory['unit_cost'].apply(format_currency)
+            # Rename last_ordered column for better display
+            display_inventory = display_inventory.rename(columns={'last_ordered': 'Last Ordered'})
 
             # Color code by status
             st.dataframe(

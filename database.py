@@ -23,10 +23,10 @@ class DatabaseManager:
         self.db_path = db_path
         self.connection = None
 
-    def connect(self):
+    def connect(self, check_same_thread=True):
         """Establish database connection."""
         try:
-            self.connection = sqlite3.connect(self.db_path)
+            self.connection = sqlite3.connect(self.db_path, check_same_thread=check_same_thread)
             self.connection.row_factory = sqlite3.Row
             logger.info(f"Connected to database: {self.db_path}")
         except sqlite3.Error as e:
@@ -266,6 +266,9 @@ class DatabaseManager:
         for col in numeric_cols:
             if col in df.columns:
                 df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+        # Format last_ordered as MM/DD/YYYY
+        if 'last_ordered' in df.columns:
+            df['last_ordered'] = pd.to_datetime(df['last_ordered'], format='%Y%m%d', errors='coerce').dt.strftime('%m/%d/%Y')
         return df
 
     def get_reviews(self, location_id: str, start_date: str = None, end_date: str = None, sentiment: str = None) -> pd.DataFrame:
