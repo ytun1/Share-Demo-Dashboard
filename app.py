@@ -8,9 +8,12 @@ import pandas as pd
 from datetime import datetime, timedelta
 import plotly.express as px
 import plotly.graph_objects as go
-from database import DatabaseManager, DB_PATH
+from database.bigquery import BigQueryManager, get_bq_manager
 from query_generator import QueryGenerator
 import logging
+import os
+import time
+
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -90,10 +93,13 @@ st.markdown("""
 @st.cache_resource
 def get_db():
     """Get database connection (cached for entire session)."""
-    db = DatabaseManager()
-    db.connect(check_same_thread=False)
-    db.create_schema()
-    return db
+    try:
+        db = get_bq_manager()
+        # db.create_schema() # Schema should be managed by admin/automation to avoid permission issues for viewers
+        return db
+    except Exception as e:
+        st.error(f"Failed to connect to BigQuery: {e}")
+        return None
 
 
 def format_currency(value):
@@ -174,6 +180,10 @@ def main():
     # Database connection
     db = get_db()
 
+    if db is None:
+        st.error("Failed to initialize the database connection. The app cannot continue.")
+        return
+
     # Sidebar - Location and Date Selection
     st.sidebar.header("📊 Dashboard Controls")
 
@@ -181,7 +191,7 @@ def main():
     try:
         locations = db.get_locations()
         if not locations:
-            st.warning("No data found in database. Please run `python import_data.py` to import data.")
+            st.warning("No locations found in the database. Data might be missing or the import worker hasn't run yet. Check GCS for data files.")
             return
     except Exception as e:
         st.error(f"Error loading locations: {e}")
@@ -551,7 +561,7 @@ def main():
     st.divider()
     st.markdown("""
         <div style='text-align: center; color: gray; font-size: 12px;'>
-            Data Source: Local SQLite Database | Last Updated: """ + datetime.now().strftime("%Y-%m-%d %H:%M:%S") + """
+            Data Source: Google BigQuery | Last Updated: """ + datetime.now().strftime("%Y-%m-%d %H:%M:%S") + """
         </div>
     """, unsafe_allow_html=True)
 
