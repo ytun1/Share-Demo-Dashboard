@@ -1,0 +1,24 @@
+# Tasks
+
+- [ ] Assess current codebase against requirements <!-- id: 0 -->
+    - [/] Explore repository structure <!-- id: 1 -->
+    - [ ] Check for database implementation (PostgreSQL/BigQuery) <!-- id: 2 -->
+    - [ ] Check for file upload automation <!-- id: 3 -->
+    - [x] Check for analytics dashboard implementation <!-- id: 4 -->
+    - [x] Create walkthrough artifact
+    - [x] Verify local file watcher
+    - [x] Verify GCS -> BigQuery pipelines
+- [ ] Create Implementation Plan <!-- id: 5 -->
+- [/] Migrate to BigQuery <!-- id: 6 -->
+    - [ ] Add dependencies (bigquery, watchdog) <!-- id: 7 -->
+    - [ ] Create database/bigquery.py <!-- id: 8 -->
+    - [ ] Refactor app.py to use BigQuery <!-- id: 9 -->
+    - [ ] Refactor import_data.py to use BigQuery <!-- id: 10 -->
+- [x] Cleanup & Refactoring
+    - [x] Delete `database.py` and `doughzone_analytics.db`
+    - [x] Refactor `query_generator.py` for BigQuery SQL
+    - [x] Update `setup_check.py`
+- [ ] Implement Automation <!-- id: 11 -->
+    - [ ] Create automation/watcher.py <!-- id: 12 -->
+    - [ ] Update automation/gcs_import_worker.py <!-- id: 13 -->
+- [x] Verify Implementation <!-- id: 14 -->

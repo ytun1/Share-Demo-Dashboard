@@ -116,6 +116,7 @@ class GCSImportWorker:
 
     def process_new_files(self):
         """Main processing workflow."""
+        stats = {'files_found': 0, 'status': 'success', 'message': ''}
         try:
             logger.info("=" * 60)
             logger.info("Starting GCS import worker cycle")
@@ -123,10 +124,12 @@ class GCSImportWorker:
 
             # Discover new files
             new_files = self.discover_new_files()
+            stats['files_found'] = len(new_files)
 
             if not new_files:
                 logger.info("No files found to process")
-                return
+                stats['message'] = "No new files found."
+                return stats
 
             # Download files
             data_dir = self.download_files_for_import(new_files)
@@ -135,12 +138,17 @@ class GCSImportWorker:
             self.run_import(data_dir)
 
             logger.info("✅ Import cycle completed successfully")
+            stats['message'] = f"Successfully processed {len(new_files)} files."
 
         except Exception as e:
             logger.error(f"❌ Error in import cycle: {e}", exc_info=True)
+            stats['status'] = 'error'
+            stats['message'] = str(e)
 
         finally:
             self.cleanup()
+        
+        return stats
 
 
 def main():

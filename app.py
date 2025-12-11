@@ -10,6 +10,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 from database.bigquery import BigQueryManager, get_bq_manager
 from query_generator import QueryGenerator
+from automation.gcs_import_worker import GCSImportWorker, load_credentials_from_env
 import logging
 import os
 import time
@@ -239,6 +240,47 @@ def main():
         end_date = available_dates[end_date_idx]
 
     # Sidebar Navigation
+    st.sidebar.divider()
+    
+    # Data Sync Section
+    with st.sidebar.expander("🔄 Data Sync", expanded=False):
+        st.caption("Import pending files from GCS to BigQuery")
+        
+        # Initialize last_sync_time if not present
+        if 'last_sync_time' not in st.session_state:
+            st.session_state.last_sync_time = 0
+            
+        current_time = time.time()
+        time_since_last_sync = current_time - st.session_state.last_sync_time
+        cooldown_seconds = 60
+        
+        if time_since_last_sync < cooldown_seconds:
+            remaining = int(cooldown_seconds - time_since_last_sync)
+            st.button(f"Wait {remaining}s", disabled=True, use_container_width=True, key="sync_btn_disabled")
+        else:
+            if st.button("Sync Now", use_container_width=True, key="sync_btn_active"):
+                st.session_state.last_sync_time = current_time
+                with st.spinner("Syncing data..."):
+                    try:
+                        creds = load_credentials_from_env()
+                        if not creds:
+                            st.error("Missing/invalid credentials")
+                        else:
+                            worker = GCSImportWorker(creds['bucket_name'], creds['credentials_path'])
+                            stats = worker.process_new_files()
+                            
+                            if stats['status'] == 'success':
+                                if stats['files_found'] > 0:
+                                    st.success(stats['message'])
+                                    time.sleep(1)
+                                    st.rerun()
+                                else:
+                                    st.info("No new files found")
+                            else:
+                                st.error(f"Sync failed: {stats['message']}")
+                    except Exception as e:
+                        st.error(f"Error: {e}")
+
     st.sidebar.divider()
     st.sidebar.subheader("📄 Pages")
 
