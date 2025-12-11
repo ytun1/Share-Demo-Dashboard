@@ -53,5 +53,5 @@ gen-lang-client-0750591101-3143bb902b24.json
 credentials.json
 
 # Un-ignore data directory for LFS tracking on this branch
-!data/
-!data/**
+# !data/
+# !data/**
