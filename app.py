@@ -297,21 +297,14 @@ def main():
                 try:
                     query_gen = QueryGenerator(db)
 
-                    # For inventory queries, use end_date instead of date range
-                    if any(word in user_question.lower() for word in ['inventory', 'stock', 'reorder']):
-                        query, description = query_gen.generate_query(user_question, selected_location, start_date, end_date)
-                        if query:
-                            cursor = db.execute(query, (selected_location, end_date))
-                        else:
-                            st.warning(description)
-                            query = None
+                    # Generate query
+                    query, description, params = query_gen.generate_query(user_question, selected_location, start_date, end_date)
+                    
+                    if query:
+                        cursor = db.execute(query, params)
                     else:
-                        query, description = query_gen.generate_query(user_question, selected_location, start_date, end_date)
-                        if query:
-                            cursor = db.execute(query, (selected_location, start_date, end_date))
-                        else:
-                            st.warning(description)
-                            query = None
+                        st.warning(description)
+
 
                     if query:
                         # Display results
