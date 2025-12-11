@@ -16,7 +16,9 @@ dashboard-app/
 │       └── [YYYYMMDD]/
 │           ├── *.csv          # Sales, order, inventory, timing data
 │           └── *.xlsx         # Reports and detailed data
-├── CLAUDE.md                   # Development guide for Claude Code
+├── docs/                       # Project documentation
+│   ├── CLAUDE.md               # Development guide for Claude Code
+│   └── ARCHITECTURE.md         # Architecture overview
 ├── README.md                   # This file
 └── .gitignore                  # Git configuration
 ```
@@ -43,7 +45,7 @@ Expected files in each date folder:
 
 ## Development
 
-See [CLAUDE.md](./CLAUDE.md) for detailed development guidance and architecture notes.
+See [docs/CLAUDE.md](./docs/CLAUDE.md) for detailed development guidance and architecture notes.
 
 ### Planned: Streamlit Conversion
 - Replace React with Python/Streamlit
@@ -52,4 +54,4 @@ See [CLAUDE.md](./CLAUDE.md) for detailed development guidance and architecture 
 
 ## Git Repository
 
-This project is a Git repository ready for GitHub deployment. See [CLAUDE.md](./CLAUDE.md) for repository guidelines.
+This project is a Git repository ready for GitHub deployment. See [docs/CLAUDE.md](./docs/CLAUDE.md) for repository guidelines.

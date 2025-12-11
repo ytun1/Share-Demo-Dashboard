@@ -117,7 +117,9 @@ dashboard-app/
 ├── import_data.py                  # CSV/Excel importer
 ├── requirements.txt                # Python dependencies
 ├── doughzone_analytics.db          # SQLite database (created by import_data.py)
-├── CLAUDE.md                       # Development guide
+├── docs/                           # Project documentation
+│   ├── CLAUDE.md                   # Development guide
+│   └── ARCHITECTURE.md             # Architecture overview
 ├── README.md                       # Project overview
 ├── QUICKSTART.md                   # This file
 │
@@ -197,11 +199,11 @@ streamlit run app.py
 4. **Integrate**: Later add Toast POS API or BigQuery integration
 
 ## Documentation
-- **Development**: See `CLAUDE.md` for architecture and development guide
+- **Development**: See `docs/CLAUDE.md` for architecture and development guide
 - **Database**: See docstrings in `database.py` for query examples
 - **Import**: See docstrings in `import_data.py` for import details
 
 ## Support
 - Check console output for detailed error messages
 - View import logs: `sqlite3 doughzone_analytics.db "SELECT * FROM import_log;"`
-- See CLAUDE.md "Troubleshooting" section for common issues
+- See `docs/CLAUDE.md` "Troubleshooting" section for common issues
