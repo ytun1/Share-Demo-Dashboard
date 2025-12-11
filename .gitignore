@@ -55,3 +55,4 @@ credentials.json
 # Un-ignore data directory for LFS tracking on this branch
 # !data/
 # !data/**
+doughzone_analytics.db
