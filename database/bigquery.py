@@ -19,21 +19,38 @@ class BigQueryManager:
     def __init__(self, project_id: str = None, dataset_id: str = "doughzone_analytics"):
         # Try to get project ID from environment or Streamlit secrets
         self.project_id = project_id or os.getenv("GCS_PROJECT_ID")
-        
+        credentials = None
+
         # If not found, check Streamlit secrets
-        if not self.project_id:
-            try:
-                import streamlit as st
-                if "GCS" in st.secrets:
-                    self.project_id = st.secrets["GCS"].get("project_id")
-            except ImportError:
-                pass
+        try:
+            import streamlit as st
+            
+            # Check for GCS.credentials_json section
+            if "GCS" in st.secrets:
+                gcs_secrets = st.secrets["GCS"]
+                if not self.project_id:
+                    self.project_id = gcs_secrets.get("project_id")
+                
+                # Try to load credentials from secrets
+                if "credentials_json" in gcs_secrets:
+                    from google.oauth2 import service_account
+                    credentials_info = gcs_secrets["credentials_json"]
+                    credentials = service_account.Credentials.from_service_account_info(credentials_info)
+                    logger.info("Loaded BigQuery credentials from Streamlit secrets")
+
+        except ImportError:
+            pass
         
         self.dataset_id = dataset_id
         
         # Initialize client
         try:
-            self.client = bigquery.Client(project=self.project_id)
+            if credentials:
+                self.client = bigquery.Client(credentials=credentials, project=self.project_id)
+            else:
+                # Fallback to default credentials (local env)
+                self.client = bigquery.Client(project=self.project_id)
+            
             self.dataset_ref = f"{self.project_id}.{self.dataset_id}"
             logger.info(f"Initialized BigQuery client for dataset: {self.dataset_ref}")
         except Exception as e:
