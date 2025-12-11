@@ -341,16 +341,11 @@ def main():
 
                     # Generate query
                     query, description, params = query_gen.generate_query(user_question, selected_location, start_date, end_date)
-                    
-                    if query:
-                        cursor = db.execute(query, params)
-                    else:
-                        st.warning(description)
-
 
                     if query:
-                        # Display results
-                        result_df = pd.DataFrame(cursor.fetchall(), columns=[desc[0] for desc in cursor.description])
+                        query_job = db.execute(query, params)
+                        # Convert BigQuery QueryJob to DataFrame
+                        result_df = query_job.to_dataframe()
 
                         st.success(f"✅ {description}")
                         st.dataframe(result_df, use_container_width=True, hide_index=True)
@@ -362,6 +357,8 @@ def main():
                         # Show the generated SQL
                         with st.expander("📝 View Generated SQL"):
                             st.code(query, language="sql")
+                    else:
+                        st.warning(description)
                 except Exception as e:
                     st.error(f"❌ Error executing query: {e}")
                     logger.error(f"Query execution error: {e}", exc_info=True)
@@ -539,12 +536,26 @@ def main():
             # Menu items table
             st.subheader("All Menu Items")
             display_menu = menu_data.copy()
-            display_menu['revenue'] = display_menu['revenue'].apply(format_currency)
-            display_menu['avg_price'] = display_menu['avg_price'].apply(format_currency)
+            # Sort first, then format for display
+            display_menu = display_menu.sort_values('revenue', ascending=False)
             st.dataframe(
-                display_menu.sort_values('order_count', ascending=False),
+                display_menu,
                 use_container_width=True,
-                hide_index=True
+                hide_index=True,
+                column_config={
+                    "revenue": st.column_config.NumberColumn(
+                        "Revenue",
+                        format="$%.2f"
+                    ),
+                    "avg_price": st.column_config.NumberColumn(
+                        "Avg Price",
+                        format="$%.2f"
+                    ),
+                    "order_count": st.column_config.NumberColumn(
+                        "Order Count",
+                        format="%d"
+                    )
+                }
             )
         else:
             st.info("No menu data available for selected date range")
@@ -573,15 +584,31 @@ def main():
             # Inventory table
             st.subheader("Inventory Items")
             display_inventory = inventory_data.copy()
-            display_inventory['unit_cost'] = display_inventory['unit_cost'].apply(format_currency)
-            # Rename last_ordered column for better display
-            display_inventory = display_inventory.rename(columns={'last_ordered': 'Last Ordered'})
+            # Sort by stock level (low to high) to show items needing attention first
+            display_inventory = display_inventory.sort_values('stock', ascending=True)
 
-            # Color code by status
             st.dataframe(
-                display_inventory.sort_values('status', ascending=False),
+                display_inventory,
                 use_container_width=True,
-                hide_index=True
+                hide_index=True,
+                column_config={
+                    "item": "Item",
+                    "category": "Category",
+                    "stock": st.column_config.NumberColumn(
+                        "Stock",
+                        format="%.1f"
+                    ),
+                    "reorder_level": st.column_config.NumberColumn(
+                        "Reorder Level",
+                        format="%.1f"
+                    ),
+                    "unit_cost": st.column_config.NumberColumn(
+                        "Unit Cost",
+                        format="$%.2f"
+                    ),
+                    "last_ordered": "Last Ordered",
+                    "status": "Status"
+                }
             )
 
             # Items needing attention

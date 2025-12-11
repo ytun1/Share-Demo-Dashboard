@@ -1,5 +1,54 @@
 # Changelog
 
+## [2025-12-10] - BigQuery Integration Fix
+
+### Fixed
+- **database/bigquery.py**: Fixed BigQueryManager initialization bug that prevented running outside Streamlit
+  - Wrapped Streamlit secrets check in try/except to handle non-Streamlit execution contexts
+  - Added `load_dotenv()` to properly load environment variables from .env file
+  - Previously failed with `StreamlitSecretNotFoundError` when running import scripts
+
+- **app.py**: Fixed "Ask Data a Question" feature for BigQuery compatibility
+  - Changed from SQLite cursor methods (`fetchall()`, `description`) to BigQuery QueryJob methods
+  - Now uses `query_job.to_dataframe()` to convert results directly to pandas DataFrame
+  - Fixed AttributeError: 'QueryJob' object has no attribute 'fetchall'
+
+- **app.py**: Fixed incorrect sorting in Menu Performance and Inventory pages
+  - Removed premature string formatting of numeric columns (revenue, avg_price, unit_cost)
+  - Now uses `st.column_config.NumberColumn()` for proper numeric formatting and sorting
+  - Menu items now sort by revenue (descending) by default instead of order_count
+  - Inventory items now sort by stock level (ascending) to show low-stock items first
+  - Users can now click column headers to sort numerically instead of alphabetically
+
+### Added
+- **BigQuery Dataset**: Created `doughzone_analytics` dataset with 7 tables
+  - orders (4,905 rows)
+  - order_items (24,376 rows)
+  - payments (0 rows)
+  - inventory (2,782 rows)
+  - reviews (0 rows)
+  - time_entries (173 rows)
+  - import_log (128 rows)
+
+### Changed
+- **import_data.py**: Updated to use CSV reader for AllItemsReport instead of Excel
+  - Changed from `pd.read_excel()` to `pd.read_csv()` for better compatibility
+  - Removed unnecessary `.xls` file processing
+
+### Impact
+- ✅ **Data pipeline now complete**: GCS → BigQuery → Streamlit Dashboard
+- ✅ **32,236 rows imported** from 416 files across 32 dates
+- ✅ **BigQuery tables now populated** and queryable from Streamlit app
+- ✅ **Fixed root cause**: Dataset didn't exist because import scripts couldn't initialize BigQueryManager
+
+### Root Cause Analysis
+The issue was that while data files (416 files) were successfully uploaded to GCS, they were never being imported into BigQuery because:
+1. The BigQuery dataset `doughzone_analytics` was never created
+2. BigQueryManager failed to initialize when run outside Streamlit due to improper exception handling
+3. Import scripts couldn't run successfully to create schema or import data
+
+---
+
 ## [2025-12-10] - Week 2: Automated Import Pipeline
 
 ### Added - Database Schema

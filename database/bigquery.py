@@ -10,6 +10,10 @@ import pandas as pd
 from google.cloud import bigquery
 from google.cloud.exceptions import NotFound
 from google.api_core.exceptions import GoogleAPICallError
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 
@@ -24,19 +28,23 @@ class BigQueryManager:
         # If not found, check Streamlit secrets
         try:
             import streamlit as st
-            
-            # Check for GCS.credentials_json section
-            if "GCS" in st.secrets:
-                gcs_secrets = st.secrets["GCS"]
-                if not self.project_id:
-                    self.project_id = gcs_secrets.get("project_id")
-                
-                # Try to load credentials from secrets
-                if "credentials_json" in gcs_secrets:
-                    from google.oauth2 import service_account
-                    credentials_info = gcs_secrets["credentials_json"]
-                    credentials = service_account.Credentials.from_service_account_info(credentials_info)
-                    logger.info("Loaded BigQuery credentials from Streamlit secrets")
+
+            # Check for GCS.credentials_json section (only if running in Streamlit context)
+            try:
+                if "GCS" in st.secrets:
+                    gcs_secrets = st.secrets["GCS"]
+                    if not self.project_id:
+                        self.project_id = gcs_secrets.get("project_id")
+
+                    # Try to load credentials from secrets
+                    if "credentials_json" in gcs_secrets:
+                        from google.oauth2 import service_account
+                        credentials_info = gcs_secrets["credentials_json"]
+                        credentials = service_account.Credentials.from_service_account_info(credentials_info)
+                        logger.info("Loaded BigQuery credentials from Streamlit secrets")
+            except Exception:
+                # Not running in Streamlit context or secrets not configured
+                pass
 
         except ImportError:
             pass
