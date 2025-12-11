@@ -5,3 +5,7 @@ google-cloud-storage>=2.10.0
 python-dotenv>=1.0.0
 tqdm>=4.65.0
 schedule>=1.2.0
+google-cloud-bigquery>=3.10.0
+db-dtypes>=1.0.0
+watchdog>=3.0.0
+openpyxl>=3.1.0
