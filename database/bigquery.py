@@ -16,8 +16,18 @@ logger = logging.getLogger(__name__)
 class BigQueryManager:
     """Manages BigQuery operations for restaurant data."""
 
-    def __init__(self, project_id: str = None, dataset_id: str = "doughzone_analytics"):
+        # Try to get project ID from environment or Streamlit secrets
         self.project_id = project_id or os.getenv("GCS_PROJECT_ID")
+        
+        # If not found, check Streamlit secrets
+        if not self.project_id:
+            try:
+                import streamlit as st
+                if "GCS" in st.secrets:
+                    self.project_id = st.secrets["GCS"].get("project_id")
+            except ImportError:
+                pass
+        
         self.dataset_id = dataset_id
         
         # Initialize client
