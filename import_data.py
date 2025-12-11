@@ -31,12 +31,61 @@ class DataImporter:
             'dates': 0,
             'files': 0,
             'rows': 0,
-            'errors': 0
+            'errors': 0,
+            'skipped': 0,      # Files already processed
+            'new_files': 0,    # Newly discovered files
         }
 
     def close(self):
         """Close database connection."""
         self.db.close()
+
+    def _calculate_file_hash(self, file_path: Path) -> str:
+        """Calculate SHA256 hash of file for deduplication."""
+        import hashlib
+        sha256_hash = hashlib.sha256()
+        with open(file_path, "rb") as f:
+            for byte_block in iter(lambda: f.read(4096), b""):
+                sha256_hash.update(byte_block)
+        return sha256_hash.hexdigest()
+
+    def _should_process_file(self, location_id: str, business_date: str, file_path: Path) -> tuple:
+        """
+        Check if file needs processing (hash-based deduplication).
+
+        Returns:
+            tuple: (should_process: bool, queue_id: int or None)
+        """
+        file_hash = self._calculate_file_hash(file_path)
+        file_size = file_path.stat().st_size
+
+        # Check if already processed
+        if self.db.is_file_processed(file_hash):
+            logger.info(f"Skipping already processed file: {file_path.name} (hash: {file_hash[:8]}...)")
+            return (False, None)
+
+        # Add to queue
+        is_new = self.db.add_to_import_queue(
+            location_id,
+            business_date,
+            str(file_path.name),  # Store filename only, not full path
+            file_hash,
+            file_size
+        )
+
+        if is_new:
+            # Get queue_id for newly added file
+            cursor = self.db.execute(
+                "SELECT queue_id FROM import_queue WHERE file_hash = ? ORDER BY created_at DESC LIMIT 1",
+                (file_hash,)
+            )
+            row = cursor.fetchone()
+            queue_id = row[0] if row else None
+            logger.info(f"New file queued for processing: {file_path.name} (queue_id: {queue_id})")
+            return (True, queue_id)
+        else:
+            logger.info(f"File already in queue: {file_path.name}")
+            return (False, None)
 
     def run_import(self):
         """Run full import process."""
@@ -80,25 +129,71 @@ class DataImporter:
             self.close()
 
     def _process_date_directory(self, location_id: str, business_date: str, date_dir: Path):
-        """Process all files in a date directory."""
-        csv_files = list(date_dir.glob("*.csv"))
-        excel_files = list(date_dir.glob("*.xlsx"))
+        """Process all CSV and Excel files in a date directory with hash-based deduplication."""
+        try:
+            # Discover files
+            csv_files = list(date_dir.glob("*.csv"))
+            excel_files = list(date_dir.glob("*.xlsx"))
 
-        # Process CSV files
-        for file_path in csv_files:
-            try:
-                self._process_csv_file(location_id, business_date, file_path)
-            except Exception as e:
-                logger.error(f"Error processing {file_path.name}: {e}")
-                self.import_stats['errors'] += 1
+            # Process CSV files with deduplication
+            for file_path in csv_files:
+                try:
+                    should_process, queue_id = self._should_process_file(location_id, business_date, file_path)
 
-        # Process Excel files
-        for file_path in excel_files:
-            try:
-                self._process_excel_file(location_id, business_date, file_path)
-            except Exception as e:
-                logger.error(f"Error processing {file_path.name}: {e}")
-                self.import_stats['errors'] += 1
+                    if not should_process:
+                        self.import_stats['skipped'] += 1
+                        continue
+
+                    self.import_stats['new_files'] += 1
+
+                    # Mark as processing
+                    if queue_id:
+                        self.db.mark_import_processing(queue_id)
+
+                    # Process the file
+                    rows = self._process_csv_file(location_id, business_date, file_path)
+
+                    # Mark as completed
+                    if queue_id:
+                        self.db.mark_import_completed(queue_id, rows)
+
+                except Exception as e:
+                    logger.error(f"Error processing {file_path.name}: {e}")
+                    if 'queue_id' in locals() and queue_id:
+                        self.db.mark_import_failed(queue_id, str(e))
+                    self.import_stats['errors'] += 1
+
+            # Process Excel files with deduplication
+            for file_path in excel_files:
+                try:
+                    should_process, queue_id = self._should_process_file(location_id, business_date, file_path)
+
+                    if not should_process:
+                        self.import_stats['skipped'] += 1
+                        continue
+
+                    self.import_stats['new_files'] += 1
+
+                    # Mark as processing
+                    if queue_id:
+                        self.db.mark_import_processing(queue_id)
+
+                    # Process the file
+                    rows = self._process_excel_file(location_id, business_date, file_path)
+
+                    # Mark as completed
+                    if queue_id:
+                        self.db.mark_import_completed(queue_id, rows)
+
+                except Exception as e:
+                    logger.error(f"Error processing {file_path.name}: {e}")
+                    if 'queue_id' in locals() and queue_id:
+                        self.db.mark_import_failed(queue_id, str(e))
+                    self.import_stats['errors'] += 1
+
+        except Exception as e:
+            logger.error(f"Error in directory {date_dir}: {e}")
+            self.import_stats['errors'] += 1
 
     def _process_csv_file(self, location_id: str, business_date: str, file_path: Path):
         """Process a CSV file based on its name."""
@@ -127,6 +222,8 @@ class DataImporter:
                 self.import_stats['files'] += 1
                 self.import_stats['rows'] += rows_imported
                 logger.info(f"      Imported {rows_imported} rows")
+
+            return rows_imported
 
         except Exception as e:
             logger.error(f"Error processing CSV {file_name}: {e}")
@@ -160,6 +257,8 @@ class DataImporter:
                 self.import_stats['files'] += 1
                 self.import_stats['rows'] += rows_imported
                 logger.info(f"      Imported {rows_imported} rows")
+
+            return rows_imported
 
         except Exception as e:
             logger.error(f"Error processing Excel {file_name}: {e}")
@@ -462,8 +561,9 @@ def main():
     stats = importer.import_stats
     print(f"Locations processed: {stats['locations']}")
     print(f"Dates processed: {stats['dates']}")
-    print(f"Files processed: {stats['files']}")
-    print(f"Total rows imported: {stats['rows']}")
+    print(f"New files processed: {stats['new_files']}")
+    print(f"Files skipped (already imported): {stats['skipped']}")
+    print(f"Total rows imported: {stats['rows']:,}")
     print(f"Errors encountered: {stats['errors']}")
     print("="*50)
 

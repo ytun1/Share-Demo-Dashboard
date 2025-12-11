@@ -172,6 +172,24 @@ class DatabaseManager:
                 )
             """)
 
+            # Import queue table (for tracking file processing status)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS import_queue (
+                    queue_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    location_id TEXT NOT NULL,
+                    business_date TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    file_hash TEXT NOT NULL,
+                    file_size INTEGER,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    processed_at TIMESTAMP,
+                    error_message TEXT,
+                    rows_imported INTEGER,
+                    UNIQUE(location_id, business_date, file_hash)
+                )
+            """)
+
             # Create indexes for common queries
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_location_date ON orders(location_id, business_date)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_order_guid ON orders(order_guid)")
@@ -180,6 +198,8 @@ class DatabaseManager:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_inventory_location_date ON inventory(location_id, snapshot_date)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_reviews_location_date ON reviews(location_id, review_date)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_time_entries_location_date ON time_entries(location_id, business_date)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_import_queue_status ON import_queue(status)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_import_queue_hash ON import_queue(file_hash)")
 
             logger.info("Database schema created successfully")
 
@@ -340,6 +360,98 @@ class DatabaseManager:
         """
         self.execute(query, (location_id, business_date, file_type, file_name, rows_imported))
         self.commit()
+
+    # Import queue management methods
+    def add_to_import_queue(self, location_id: str, business_date: str, file_path: str, file_hash: str, file_size: int = 0):
+        """Add a file to the import queue."""
+        query = """
+            INSERT OR IGNORE INTO import_queue
+            (location_id, business_date, file_path, file_hash, file_size, status)
+            VALUES (?, ?, ?, ?, ?, 'pending')
+        """
+        cursor = self.execute(query, (location_id, business_date, file_path, file_hash, file_size))
+        self.commit()
+        return cursor.rowcount > 0  # Returns True if new file was added
+
+    def get_pending_imports(self, location_id: str = None):
+        """Get all pending import queue items."""
+        if location_id:
+            query = "SELECT * FROM import_queue WHERE status = 'pending' AND location_id = ? ORDER BY created_at"
+            cursor = self.execute(query, (location_id,))
+        else:
+            query = "SELECT * FROM import_queue WHERE status = 'pending' ORDER BY created_at"
+            cursor = self.execute(query)
+        return cursor.fetchall()
+
+    def mark_import_processing(self, queue_id: int):
+        """Mark an import as currently being processed."""
+        query = "UPDATE import_queue SET status = 'processing' WHERE queue_id = ?"
+        self.execute(query, (queue_id,))
+        self.commit()
+
+    def mark_import_completed(self, queue_id: int, rows_imported: int = 0):
+        """Mark an import as completed successfully."""
+        query = """
+            UPDATE import_queue
+            SET status = 'completed', processed_at = CURRENT_TIMESTAMP, rows_imported = ?
+            WHERE queue_id = ?
+        """
+        self.execute(query, (rows_imported, queue_id))
+        self.commit()
+
+    def mark_import_failed(self, queue_id: int, error_message: str):
+        """Mark an import as failed with error message."""
+        query = """
+            UPDATE import_queue
+            SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error_message = ?
+            WHERE queue_id = ?
+        """
+        self.execute(query, (error_message, queue_id))
+        self.commit()
+
+    def is_file_processed(self, file_hash: str) -> bool:
+        """Check if a file with this hash has already been processed."""
+        query = "SELECT COUNT(*) FROM import_queue WHERE file_hash = ? AND status = 'completed'"
+        cursor = self.execute(query, (file_hash,))
+        count = cursor.fetchone()[0]
+        return count > 0
+
+    def get_import_queue_status(self, location_id: str = None) -> pd.DataFrame:
+        """Get import queue status overview."""
+        if location_id:
+            query = """
+                SELECT
+                    location_id,
+                    business_date,
+                    file_path,
+                    status,
+                    created_at,
+                    processed_at,
+                    rows_imported,
+                    error_message
+                FROM import_queue
+                WHERE location_id = ?
+                ORDER BY created_at DESC
+                LIMIT 100
+            """
+            df = pd.read_sql_query(query, self.connection, params=(location_id,))
+        else:
+            query = """
+                SELECT
+                    location_id,
+                    business_date,
+                    file_path,
+                    status,
+                    created_at,
+                    processed_at,
+                    rows_imported,
+                    error_message
+                FROM import_queue
+                ORDER BY created_at DESC
+                LIMIT 100
+            """
+            df = pd.read_sql_query(query, self.connection)
+        return df
 
 
 # Convenience function for Streamlit caching

@@ -1,5 +1,143 @@
 # Changelog
 
+## [2025-12-10] - Week 2: Automated Import Pipeline
+
+### Added - Database Schema
+- **database.py**: `import_queue` table for tracking file processing
+  - Tracks file hash (SHA256) for deduplication
+  - Status tracking: pending/processing/completed/failed
+  - Error message logging for failed imports
+  - Rows imported counter per file
+
+- **database.py**: Import queue management methods (8 new methods)
+  - `add_to_import_queue()` - Add file to processing queue
+  - `get_pending_imports()` - Retrieve unprocessed files
+  - `mark_import_processing()` - Update status to processing
+  - `mark_import_completed()` - Mark success with row count
+  - `mark_import_failed()` - Log errors
+  - `is_file_processed()` - Check if hash already imported
+  - `get_import_queue_status()` - View queue history (audit trail)
+
+### Added - Automation
+- **automation/gcs_import_worker.py**: Automated import worker (~250 lines)
+  - Polls GCS bucket every 5 minutes for new files
+  - Downloads only new files (hash-based detection)
+  - Runs incremental import automatically
+  - Uploads updated database to GCS with versioned backups
+  - Cleans up temporary files after processing
+
+### Changed
+- **import_data.py**: Added incremental import logic
+  - `_calculate_file_hash()` - SHA256 hash calculation
+  - `_should_process_file()` - Deduplication check before import
+  - Modified `_process_date_directory()` - Hash checking integration
+  - Enhanced import statistics (added 'skipped' and 'new_files' counters)
+  - Improved summary output with skip counts
+  - Added return values to `_process_csv_file()` and `_process_excel_file()`
+
+- **requirements.txt**: Added worker dependency
+  - schedule>=1.2.0 (for periodic task scheduling)
+
+### Impact & Benefits
+- ✅ Incremental imports - Only process new/changed files
+- ✅ No duplicate data - Hash-based deduplication prevents re-imports
+- ✅ Automated pipeline - Worker runs continuously without manual intervention
+- ✅ Complete audit trail - import_queue table tracks all file processing
+- ✅ Error recovery - Failed imports logged with error messages for debugging
+- ✅ Database versioning - Timestamped backups created automatically
+- ⏱️ Performance - Skips 100% of files on re-run (vs. re-processing all)
+
+### Usage Examples
+```bash
+# Run import manually (incremental)
+python3 import_data.py
+
+# Start automated worker (runs every 5 minutes)
+python3 -m automation.gcs_import_worker
+
+# Check import queue status
+python3 -c "from database import DatabaseManager; db = DatabaseManager(); db.connect(); print(db.get_import_queue_status())"
+```
+
+### Next Steps
+- Week 3: Streamlit Cloud integration (auto-download DB from GCS, admin monitoring tab)
+
+---
+
+## [2025-12-10] - Week 1: GCS Storage Integration (Cloud-First Automation)
+
+### Added - Core Infrastructure
+- **automation/storage_sync.py**: GCS integration module (~350 lines)
+  - Upload/download files to/from Google Cloud Storage with progress tracking
+  - Database versioning with timestamped backups
+  - File hash calculation (SHA256) for deduplication
+  - Error handling with retries and graceful failures
+  - Support for batch directory uploads
+  - Metadata retrieval and file existence checks
+
+- **upload_to_gcs.py**: Command-line upload helper script (~250 lines)
+  - Interactive upload tool with file validation
+  - Supports single date or all dates upload modes
+  - Progress indicators and user confirmations
+  - Custom bucket and credentials support
+  - Validates file structure before upload (checks for CSV/Excel files)
+
+- **test_gcs_setup.py**: GCS setup verification script
+  - Checks dependencies installation
+  - Validates credentials configuration
+  - Tests GCS connection and permissions
+  - Verifies upload capability
+
+- **automation/__init__.py**: Package initialization
+  - Exports GCSStorageSync and credential loading functions
+
+### Added - Configuration & Documentation
+- **.env.example**: Template for local GCS credentials
+  - GCS_PROJECT_ID, GCS_BUCKET_NAME, GOOGLE_APPLICATION_CREDENTIALS
+
+- **GCS_SETUP.md**: Comprehensive setup guide (2,000+ words)
+  - Step-by-step GCP account and bucket creation
+  - Service account setup with screenshots
+  - Billing alerts configuration
+  - Cost estimates and troubleshooting
+  - Security best practices
+
+### Changed
+- **requirements.txt**: Added cloud storage dependencies
+  - google-cloud-storage>=2.10.0
+  - python-dotenv>=1.0.0
+  - tqdm>=4.65.0 (progress bars)
+
+- **.gitignore**: Enhanced security for GCS credentials
+  - Added patterns: *-gcs-key.json, *service-account*.json, credentials.json
+  - Protected .streamlit/secrets.toml from commits
+
+### Impact & Benefits
+- ✅ Cloud storage foundation for 27+ location scalability
+- ✅ Automated upload workflow (no more manual import_data.py)
+- ✅ Database versioning with timestamped backups
+- ✅ Production-ready error handling and logging
+- ✅ Ready for Streamlit Cloud integration (Week 3)
+- 💰 Cost: ~$0.52/month (1 location), ~$7-14/month (27 locations)
+
+### Usage Examples
+```bash
+# Upload all dates for a location
+python upload_to_gcs.py --location 90984 --all-dates
+
+# Upload specific date
+python upload_to_gcs.py --location 90984 --date 20250210
+
+# Test GCS setup
+python test_gcs_setup.py
+```
+
+### Next Steps
+- Week 2: Automated import pipeline (import_queue table, incremental imports, gcs_import_worker.py)
+- Week 3: Streamlit Cloud integration (auto-download DB, admin monitoring tab)
+
+---
+
 ## [2025-11-24] - Weekly & Monthly Trend Analysis Support
 
 ### Added
