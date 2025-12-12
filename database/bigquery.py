@@ -11,16 +11,22 @@ from google.cloud import bigquery
 from google.cloud.exceptions import NotFound
 from google.api_core.exceptions import GoogleAPICallError
 from dotenv import load_dotenv
+from pathlib import Path
 
 # Load environment variables from .env file
-load_dotenv()
+# Get the directory where this file is located
+current_dir = Path(__file__).resolve().parent
+# Go up one level to get the project root
+project_root = current_dir.parent
+# Load .env from project root
+load_dotenv(dotenv_path=project_root / '.env')
 
 logger = logging.getLogger(__name__)
 
 class BigQueryManager:
     """Manages BigQuery operations for restaurant data."""
 
-    def __init__(self, project_id: str = None, dataset_id: str = "doughzone_analytics"):
+    def __init__(self, project_id: Optional[str] = None, dataset_id: str = "doughzone_analytics"):
         # Try to get project ID from environment or Streamlit secrets
         self.project_id = project_id or os.getenv("GCS_PROJECT_ID")
         credentials = None
@@ -39,16 +45,41 @@ class BigQueryManager:
                     # Try to load credentials from secrets
                     if "credentials_json" in gcs_secrets:
                         from google.oauth2 import service_account
-                        credentials_info = gcs_secrets["credentials_json"]
+                        credentials_info = dict(gcs_secrets["credentials_json"])
+                        
+                        # Fix potential private key formatting issues (unescape newlines)
+                        if "private_key" in credentials_info:
+                            credentials_info["private_key"] = credentials_info["private_key"].replace("\\n", "\n")
+
                         credentials = service_account.Credentials.from_service_account_info(credentials_info)
-                        logger.info("Loaded BigQuery credentials from Streamlit secrets")
-            except Exception:
+                        
+                        # Extract project_id from credentials if not already set
+                        if not self.project_id:
+                            # Try multiple possible field names for project_id
+                            self.project_id = (
+                                credentials_info.get("project_id") or
+                                credentials_info.get("project") or
+                                credentials_info.get("quota_project_id")
+                            )
+                        
+                        if self.project_id:
+                            logger.info(f"Loaded credentials for project: {self.project_id}")
+                        else:
+                            logger.warning("Loaded credentials but could not determine project_id from them.")
+            except Exception as e:
                 # Not running in Streamlit context or secrets not configured
-                pass
+                logger.warning(f"Could not load from Streamlit secrets: {e}")
 
         except ImportError:
             pass
-        
+
+        # Validate that we have a project ID
+        if not self.project_id:
+            raise ValueError(
+                "BigQuery project ID not found. Please set GCS_PROJECT_ID in your .env file "
+                "or configure it in Streamlit secrets (GCS.project_id or GCS.credentials_json with project_id field)."
+            )
+
         self.dataset_id = dataset_id
         
         # Initialize client
