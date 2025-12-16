@@ -30,18 +30,32 @@ logger = logging.getLogger(__name__)
 class GCSStorageSync:
     """Manages file synchronization with Google Cloud Storage."""
 
-    def __init__(self, bucket_name: str, credentials_path: Optional[str] = None):
+    def __init__(
+        self,
+        bucket_name: str,
+        credentials_path: Optional[str] = None,
+        credentials_info: Optional[dict] = None,
+    ):
         """
         Initialize GCS client.
 
         Args:
             bucket_name: Name of the GCS bucket
             credentials_path: Path to service account JSON key file (optional)
+            credentials_info: Service account JSON dict (optional; useful on Streamlit Cloud)
         """
         self.bucket_name = bucket_name
 
         # Initialize GCS client
-        if credentials_path and os.path.exists(credentials_path):
+        if credentials_info:
+            credentials_info = dict(credentials_info)
+            private_key = credentials_info.get("private_key")
+            if isinstance(private_key, str):
+                credentials_info["private_key"] = private_key.replace("\\n", "\n")
+
+            self.client = storage.Client.from_service_account_info(credentials_info)
+            logger.info("Initialized GCS client with credentials from service account info")
+        elif credentials_path and os.path.exists(credentials_path):
             self.client = storage.Client.from_service_account_json(credentials_path)
             logger.info(f"Initialized GCS client with credentials from {credentials_path}")
         else:
@@ -342,12 +356,39 @@ def load_credentials_from_streamlit_secrets() -> Optional[dict]:
     """
     try:
         import streamlit as st
-        if hasattr(st, 'secrets') and 'gcs' in st.secrets:
-            return {
-                'project_id': st.secrets['gcs']['project_id'],
-                'bucket_name': st.secrets['gcs']['bucket_name'],
-                'credentials_json': st.secrets['gcs']['credentials_json']
-            }
+
+        if not hasattr(st, "secrets"):
+            return None
+
+        section = None
+        if "gcs" in st.secrets:
+            section = st.secrets["gcs"]
+        elif "GCS" in st.secrets:
+            section = st.secrets["GCS"]
+
+        if not section:
+            return None
+
+        project_id = section.get("project_id") if hasattr(section, "get") else None
+        bucket_name = section.get("bucket_name") if hasattr(section, "get") else None
+
+        credentials_info = None
+        if "credentials_json" in section:
+            raw = section["credentials_json"]
+            if isinstance(raw, str):
+                credentials_info = json.loads(raw)
+            else:
+                credentials_info = dict(raw)
+
+        if not any([project_id, bucket_name, credentials_info]):
+            return None
+
+        return {
+            "project_id": project_id,
+            "bucket_name": bucket_name,
+            "credentials_path": None,
+            "credentials_info": credentials_info,
+        }
     except Exception as e:
         logger.warning(f"Could not load from Streamlit secrets: {e}")
 
@@ -371,10 +412,16 @@ def load_credentials_from_env() -> Optional[dict]:
 
         if all([project_id, bucket_name, credentials_path]):
             return {
-                'project_id': project_id,
-                'bucket_name': bucket_name,
-                'credentials_path': credentials_path
+                "project_id": project_id,
+                "bucket_name": bucket_name,
+                "credentials_path": credentials_path,
+                "credentials_info": None,
             }
+
+        # Streamlit Cloud: prefer secrets if env vars are missing.
+        creds = load_credentials_from_streamlit_secrets()
+        if creds:
+            return creds
     except Exception as e:
         logger.warning(f"Could not load from environment: {e}")
 

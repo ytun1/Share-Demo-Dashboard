@@ -33,9 +33,9 @@ logger = logging.getLogger(__name__)
 class GCSImportWorker:
     """Automated worker for processing new files from GCS."""
 
-    def __init__(self, bucket_name: str, credentials_path: str = None):
+    def __init__(self, bucket_name: str, credentials_path: str = None, credentials_info: dict = None):
         """Initialize worker."""
-        self.sync = GCSStorageSync(bucket_name, credentials_path)
+        self.sync = GCSStorageSync(bucket_name, credentials_path, credentials_info=credentials_info)
         self.bucket_name = bucket_name
         self.temp_dir = None
         # We use BigQuery now so we don't need a local DB path
@@ -163,13 +163,14 @@ def main():
 
     bucket_name = creds.get('bucket_name')
     credentials_path = creds.get('credentials_path')
+    credentials_info = creds.get("credentials_info")
 
     if not bucket_name:
         logger.error("❌ GCS_BUCKET_NAME not set")
         sys.exit(1)
 
     # Create worker
-    worker = GCSImportWorker(bucket_name, credentials_path)
+    worker = GCSImportWorker(bucket_name, credentials_path, credentials_info=credentials_info)
 
     # Schedule to run every 5 minutes
     schedule.every(5).minutes.do(worker.process_new_files)

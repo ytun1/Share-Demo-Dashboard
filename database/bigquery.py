@@ -4,6 +4,7 @@ Handles BigQuery connection, schema creation, and queries.
 """
 
 import os
+import json
 import logging
 from typing import List, Optional, Tuple, Any
 import pandas as pd
@@ -28,24 +29,56 @@ class BigQueryManager:
 
     def __init__(self, project_id: Optional[str] = None, dataset_id: str = "doughzone_analytics"):
         # Try to get project ID from environment or Streamlit secrets
-        self.project_id = project_id or os.getenv("GCS_PROJECT_ID")
+        self.project_id = (
+            project_id
+            or os.getenv("GCS_PROJECT_ID")
+            or os.getenv("GOOGLE_CLOUD_PROJECT")
+            or os.getenv("GCLOUD_PROJECT")
+        )
         credentials = None
 
         # If not found, check Streamlit secrets
         try:
             import streamlit as st
 
-            # Check for GCS.credentials_json section (only if running in Streamlit context)
+            def _get_section(names):
+                for name in names:
+                    if name in st.secrets:
+                        return st.secrets[name]
+                return None
+
+            def _parse_credentials_info(value):
+                if value is None:
+                    return None
+                if isinstance(value, str):
+                    raw = value.strip()
+                    if not raw:
+                        return None
+                    try:
+                        return json.loads(raw)
+                    except Exception:
+                        return None
+                try:
+                    return dict(value)
+                except Exception:
+                    return None
+
+            # Check for secrets (supports both [GCS] and [gcs])
             try:
-                if "GCS" in st.secrets:
-                    gcs_secrets = st.secrets["GCS"]
+                gcs_secrets = _get_section(["GCS", "gcs"])
+                if not self.project_id and "GCS_PROJECT_ID" in st.secrets:
+                    self.project_id = st.secrets["GCS_PROJECT_ID"]
+
+                if gcs_secrets:
                     if not self.project_id:
                         self.project_id = gcs_secrets.get("project_id")
 
                     # Try to load credentials from secrets
                     if "credentials_json" in gcs_secrets:
                         from google.oauth2 import service_account
-                        credentials_info = dict(gcs_secrets["credentials_json"])
+                        credentials_info = _parse_credentials_info(gcs_secrets.get("credentials_json"))
+                        if not credentials_info:
+                            raise ValueError("Streamlit secrets credentials_json must be a TOML table or JSON string.")
                         
                         # Fix potential private key formatting issues (unescape newlines)
                         if "private_key" in credentials_info:
@@ -77,7 +110,7 @@ class BigQueryManager:
         if not self.project_id:
             raise ValueError(
                 "BigQuery project ID not found. Please set GCS_PROJECT_ID in your .env file "
-                "or configure it in Streamlit secrets (GCS.project_id or GCS.credentials_json with project_id field)."
+                "or configure it in Streamlit secrets ([gcs] or [GCS] with project_id / credentials_json)."
             )
 
         self.dataset_id = dataset_id

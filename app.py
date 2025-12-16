@@ -373,28 +373,34 @@ def main():
             remaining = int(cooldown_seconds - time_since_last_sync)
             st.button(f"Wait {remaining}s", disabled=True, use_container_width=True, key="sync_btn_disabled")
         else:
-            if st.button("Sync Now", use_container_width=True, key="sync_btn_active"):
-                st.session_state.last_sync_time = current_time
-                with st.spinner("Syncing data..."):
-                    try:
-                        creds = load_credentials_from_env()
-                        if not creds:
-                            st.error("Missing/invalid credentials")
-                        else:
-                            worker = GCSImportWorker(creds['bucket_name'], creds['credentials_path'])
-                            stats = worker.process_new_files()
-                            
-                            if stats['status'] == 'success':
-                                if stats['files_found'] > 0:
-                                    st.success(stats['message'])
-                                    time.sleep(1)
-                                    st.rerun()
-                                else:
-                                    st.info("No new files found")
-                            else:
-                                st.error(f"Sync failed: {stats['message']}")
-                    except Exception as e:
-                        st.error(f"Error: {e}")
+	            if st.button("Sync Now", use_container_width=True, key="sync_btn_active"):
+	                st.session_state.last_sync_time = current_time
+	                with st.spinner("Syncing data..."):
+	                    try:
+	                        creds = load_credentials_from_env()
+	                        if not creds:
+	                            st.error("Missing/invalid credentials")
+	                        elif not creds.get("bucket_name"):
+	                            st.error("Missing GCS bucket name (set `gcs.bucket_name` in Streamlit secrets).")
+	                        else:
+	                            worker = GCSImportWorker(
+	                                creds.get("bucket_name"),
+	                                creds.get("credentials_path"),
+	                                credentials_info=creds.get("credentials_info"),
+	                            )
+	                            stats = worker.process_new_files()
+
+	                            if stats["status"] == "success":
+	                                if stats["files_found"] > 0:
+	                                    st.success(stats["message"])
+	                                    time.sleep(1)
+	                                    st.rerun()
+	                                else:
+	                                    st.info("No new files found")
+	                            else:
+	                                st.error(f"Sync failed: {stats['message']}")
+	                    except Exception as e:
+	                        st.error(f"Error: {e}")
 
     st.sidebar.divider()
     st.sidebar.subheader("📄 Pages")

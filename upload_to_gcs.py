@@ -200,6 +200,7 @@ Examples:
 
     bucket_name = args.bucket or (creds.get('bucket_name') if creds else None)
     credentials_path = args.credentials or (creds.get('credentials_path') if creds else None)
+    credentials_info = creds.get("credentials_info") if creds else None
 
     if not bucket_name:
         print("❌ Error: No bucket name specified!")
@@ -208,7 +209,7 @@ Examples:
 
     # Initialize GCS sync
     try:
-        sync = GCSStorageSync(bucket_name, credentials_path)
+        sync = GCSStorageSync(bucket_name, credentials_path, credentials_info=credentials_info)
         print(f"✓ Connected to bucket: {bucket_name}")
     except Exception as e:
         print(f"❌ Error connecting to GCS: {e}")

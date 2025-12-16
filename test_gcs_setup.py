@@ -82,8 +82,9 @@ def test_connection(creds):
 
         bucket_name = creds['bucket_name']
         credentials_path = creds.get('credentials_path')
+        credentials_info = creds.get("credentials_info")
 
-        sync = GCSStorageSync(bucket_name, credentials_path)
+        sync = GCSStorageSync(bucket_name, credentials_path, credentials_info=credentials_info)
         print(f"   ✓ Connected to bucket: {bucket_name}")
 
         # Try to list files (should work even if bucket is empty)
@@ -118,8 +119,9 @@ def test_upload_capability(creds):
 
         bucket_name = creds['bucket_name']
         credentials_path = creds.get('credentials_path')
+        credentials_info = creds.get("credentials_info")
 
-        sync = GCSStorageSync(bucket_name, credentials_path)
+        sync = GCSStorageSync(bucket_name, credentials_path, credentials_info=credentials_info)
 
         # Check if bucket exists and is writable
         # We'll check metadata which requires read access
