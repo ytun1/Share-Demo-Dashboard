@@ -1,16 +1,23 @@
 """
 DoughZone Analytics Dashboard - Streamlit Application
-Reads from SQLite database and displays interactive analytics.
+Reads from BigQuery and displays interactive analytics.
 """
 
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
+from bisect import bisect_left, bisect_right
 import plotly.express as px
 import plotly.graph_objects as go
+from google.cloud import bigquery
 from database.bigquery import BigQueryManager, get_bq_manager
-from query_generator import QueryGenerator
 from automation.gcs_import_worker import GCSImportWorker, load_credentials_from_env
+from openrouter_sql import (
+    DEFAULT_MODEL_ID,
+    OpenRouterError,
+    RECOMMENDED_MODELS,
+    generate_sql_via_openrouter,
+)
 import logging
 import os
 import time
@@ -123,47 +130,93 @@ def format_date_display(date_str):
         return date_str
 
 
+def _parse_yyyymmdd(date_str: str):
+    try:
+        return datetime.strptime(date_str, "%Y%m%d").date()
+    except Exception:
+        return None
+
+
+def _snap_date_floor(chosen_date, available_sorted):
+    """Snap to the nearest available date <= chosen_date."""
+    if not available_sorted:
+        return chosen_date
+    idx = bisect_right(available_sorted, chosen_date) - 1
+    return available_sorted[max(idx, 0)]
+
+
+def _snap_date_ceil(chosen_date, available_sorted):
+    """Snap to the nearest available date >= chosen_date."""
+    if not available_sorted:
+        return chosen_date
+    idx = bisect_left(available_sorted, chosen_date)
+    return available_sorted[min(idx, len(available_sorted) - 1)]
+
+
+def _coerce_date_series(series: pd.Series) -> pd.Series:
+    """Best-effort parse for common date encodings (YYYYMMDD strings, ISO strings)."""
+    as_str = series.astype(str)
+    parsed = pd.to_datetime(as_str, format="%Y%m%d", errors="coerce")
+    fallback = pd.to_datetime(as_str, errors="coerce")
+    return parsed.fillna(fallback)
+
+
+def _format_plotly_date_xaxis(fig):
+    """Make dense date axes readable."""
+    try:
+        fig.update_xaxes(tickformat="%m/%d", tickangle=-45)
+    except Exception:
+        pass
+
+
 def _display_query_visualization(df: pd.DataFrame, description: str):
     """Create visualizations for query results."""
     if df.empty:
         return
 
-    numeric_cols = df.select_dtypes(include=['number']).columns.tolist()
-    string_cols = df.select_dtypes(include=['object']).columns.tolist()
+    df_plot = df.copy()
+    if "date" in df_plot.columns:
+        df_plot["date"] = _coerce_date_series(df_plot["date"])
+        df_plot = df_plot.dropna(subset=["date"]).sort_values("date")
+
+    numeric_cols = df_plot.select_dtypes(include=["number"]).columns.tolist()
+    string_cols = df_plot.select_dtypes(include=["object"]).columns.tolist()
 
     # Timeline/Trend charts
-    if 'date' in df.columns and len(numeric_cols) > 0:
+    if "date" in df_plot.columns and len(numeric_cols) > 0:
         col1, col2 = st.columns(2) if len(numeric_cols) > 1 else (st.columns(1)[0], None)
 
         with col1:
             metric = numeric_cols[0]
             fig = px.line(
-                df,
-                x='date',
+                df_plot,
+                x="date",
                 y=metric,
                 markers=True,
                 title=f"{metric.title()} Over Time"
             )
             fig.update_layout(height=300, hovermode='x unified')
+            _format_plotly_date_xaxis(fig)
             st.plotly_chart(fig, use_container_width=True)
 
         if col2 and len(numeric_cols) > 1:
             with col2:
                 metric = numeric_cols[1]
                 fig = px.bar(
-                    df,
-                    x='date',
+                    df_plot,
+                    x="date",
                     y=metric,
                     title=f"{metric.title()} Over Time"
                 )
                 fig.update_layout(height=300)
+                _format_plotly_date_xaxis(fig)
                 st.plotly_chart(fig, use_container_width=True)
 
     # Category comparisons
     elif string_cols and numeric_cols:
         for metric in numeric_cols[:2]:
             fig = px.bar(
-                df.sort_values(metric, ascending=False),
+                df_plot.sort_values(metric, ascending=False),
                 y=string_cols[0],
                 x=metric,
                 orientation='h',
@@ -212,32 +265,94 @@ def main():
         return
 
     # Create display labels for dates (MM/DD/YYYY format)
-    date_display_map = {date_str: format_date_display(date_str) for date_str in available_dates}
-    date_display_labels = [date_display_map[date_str] for date_str in available_dates]
-
     # Date range selector
     st.sidebar.subheader("Date Range")
     col1, col2 = st.sidebar.columns(2)
 
+    available_date_objs = [d for d in (_parse_yyyymmdd(s) for s in available_dates) if d is not None]
+    available_date_objs_sorted = sorted(available_date_objs)
+    min_available = available_date_objs_sorted[0]
+    max_available = available_date_objs_sorted[-1]
+
+    # Defaults: most recent end-date; start-date ~30th most recent if available.
+    default_end = _parse_yyyymmdd(available_dates[0]) or max_available
+    default_start = _parse_yyyymmdd(available_dates[min(len(available_dates) - 1, 29)]) or min_available
+
     with col1:
-        start_date_idx = st.selectbox(
+        start_date_input = st.date_input(
             "Start Date",
-            range(len(available_dates)),
-            index=min(len(available_dates) - 1, 29),  # Default to 30 days ago if available
-            format_func=lambda i: date_display_labels[i],
-            key="start_date"
+            value=default_start,
+            min_value=min_available,
+            max_value=max_available,
+            key="start_date_picker",
         )
-        start_date = available_dates[start_date_idx]
 
     with col2:
-        end_date_idx = st.selectbox(
+        end_date_input = st.date_input(
             "End Date",
-            range(len(available_dates)),
-            index=0,  # Default to most recent
-            format_func=lambda i: date_display_labels[i],
-            key="end_date"
+            value=default_end,
+            min_value=min_available,
+            max_value=max_available,
+            key="end_date_picker",
         )
-        end_date = available_dates[end_date_idx]
+
+    # Snap to the nearest dates that actually exist in the dataset.
+    start_date_obj = _snap_date_floor(start_date_input, available_date_objs_sorted)
+    end_date_obj = _snap_date_ceil(end_date_input, available_date_objs_sorted)
+
+    if start_date_obj > end_date_obj:
+        start_date_obj = end_date_obj
+
+    start_date = start_date_obj.strftime("%Y%m%d")
+    end_date = end_date_obj.strftime("%Y%m%d")
+
+    if start_date_input != start_date_obj or end_date_input != end_date_obj:
+        st.sidebar.caption(
+            f"Adjusted to available dates: {start_date_obj.strftime('%m/%d/%Y')} → {end_date_obj.strftime('%m/%d/%Y')}"
+        )
+
+    # LLM Settings
+    st.sidebar.divider()
+    with st.sidebar.expander("🤖 OpenRouter (Text → SQL)", expanded=False):
+        st.caption("Provide an OpenRouter API key to enable natural language → SQL queries.")
+
+        api_key_input = st.text_input(
+            "OpenRouter API Key",
+            type="password",
+            value=st.session_state.get("openrouter_api_key", ""),
+            placeholder="sk-or-v1-…",
+            help="Stored only in this Streamlit session. For deployment, set OPENROUTER_API_KEY in Streamlit secrets.",
+        )
+
+        # Optional env/secrets fallback for deployments
+        openrouter_api_key = api_key_input or os.getenv("OPENROUTER_API_KEY")
+        try:
+            if not openrouter_api_key and hasattr(st, "secrets") and "OPENROUTER_API_KEY" in st.secrets:
+                openrouter_api_key = st.secrets["OPENROUTER_API_KEY"]
+        except Exception:
+            pass
+
+        if api_key_input:
+            st.session_state.openrouter_api_key = api_key_input
+        elif "openrouter_api_key" in st.session_state:
+            del st.session_state["openrouter_api_key"]
+
+        if openrouter_api_key:
+            current_model_id = st.session_state.get("openrouter_model_id", DEFAULT_MODEL_ID)
+            model_index = next(
+                (i for i, m in enumerate(RECOMMENDED_MODELS) if m["id"] == current_model_id),
+                0,
+            )
+            selected_model = st.selectbox(
+                "Model",
+                RECOMMENDED_MODELS,
+                index=model_index,
+                format_func=lambda m: m["label"],
+            )
+            st.session_state.openrouter_model_id = selected_model["id"]
+        else:
+            st.info("Enter an API key to choose a model and enable NL→SQL.")
+            st.caption(f"Default model: `{DEFAULT_MODEL_ID}`")
 
     # Sidebar Navigation
     st.sidebar.divider()
@@ -307,6 +422,11 @@ def main():
         menu_data = db.get_menu_performance(selected_location, start_date, end_date)
         inventory_data = db.get_inventory_status(selected_location, end_date)
         reviews_data = db.get_reviews(selected_location, start_date, end_date)
+
+        if not sales_data.empty and "date" in sales_data.columns:
+            sales_data = sales_data.copy()
+            sales_data["date"] = _coerce_date_series(sales_data["date"])
+            sales_data = sales_data.dropna(subset=["date"]).sort_values("date")
     except Exception as e:
         st.error(f"Error loading data: {e}")
         logger.error(f"Data load error: {e}", exc_info=True)
@@ -315,7 +435,7 @@ def main():
     # PAGE 1: ASK DATA A QUESTION
     if page == "🤖 Ask Data a Question":
         st.subheader("🤖 Ask Data a Question")
-        st.markdown("Ask a natural language question about your data, and we'll generate the SQL query to answer it.")
+        st.markdown("Ask a natural language question and we'll generate SQL and run it against BigQuery.")
 
         st.divider()
 
@@ -337,28 +457,51 @@ def main():
         if ask_triggered and user_question:
             with st.spinner("🔄 Generating query..."):
                 try:
-                    query_gen = QueryGenerator(db)
+                    openrouter_api_key = st.session_state.get("openrouter_api_key") or os.getenv("OPENROUTER_API_KEY")
+                    try:
+                        if not openrouter_api_key and hasattr(st, "secrets") and "OPENROUTER_API_KEY" in st.secrets:
+                            openrouter_api_key = st.secrets["OPENROUTER_API_KEY"]
+                    except Exception:
+                        pass
 
-                    # Generate query
-                    query, description, params = query_gen.generate_query(user_question, selected_location, start_date, end_date)
+                    if not openrouter_api_key:
+                        st.error("Missing OpenRouter API key. Add it in the sidebar under “OpenRouter (Text → SQL)”.")
+                        return
 
-                    if query:
-                        query_job = db.execute(query, params)
-                        # Convert BigQuery QueryJob to DataFrame
-                        result_df = query_job.to_dataframe()
+                    model_id = st.session_state.get("openrouter_model_id", DEFAULT_MODEL_ID)
 
-                        st.success(f"✅ {description}")
-                        st.dataframe(result_df, use_container_width=True, hide_index=True)
+                    sql = generate_sql_via_openrouter(
+                        api_key=openrouter_api_key,
+                        model_id=model_id,
+                        question=user_question,
+                        location_id=selected_location,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
 
-                        # Show visualization if possible
-                        if len(result_df) > 0:
-                            _display_query_visualization(result_df, description)
+                    params = []
+                    if "@location_id" in sql:
+                        params.append(bigquery.ScalarQueryParameter("location_id", "STRING", selected_location))
+                    if "@start_date" in sql:
+                        params.append(bigquery.ScalarQueryParameter("start_date", "STRING", start_date))
+                    if "@end_date" in sql:
+                        params.append(bigquery.ScalarQueryParameter("end_date", "STRING", end_date))
+                    if "@snapshot_date" in sql:
+                        params.append(bigquery.ScalarQueryParameter("snapshot_date", "STRING", end_date))
 
-                        # Show the generated SQL
-                        with st.expander("📝 View Generated SQL"):
-                            st.code(query, language="sql")
-                    else:
-                        st.warning(description)
+                    query_job = db.execute(sql, params if params else None)
+                    result_df = query_job.to_dataframe()
+
+                    st.success(f"✅ Query executed (model: `{model_id}`)")
+                    st.dataframe(result_df, use_container_width=True, hide_index=True)
+
+                    if len(result_df) > 0:
+                        _display_query_visualization(result_df, "Query Results")
+
+                    with st.expander("📝 View Generated SQL"):
+                        st.code(sql, language="sql")
+                except OpenRouterError as e:
+                    st.error(f"❌ OpenRouter error: {e}")
                 except Exception as e:
                     st.error(f"❌ Error executing query: {e}")
                     logger.error(f"Query execution error: {e}", exc_info=True)
@@ -406,6 +549,7 @@ def main():
                 labels={'revenue': 'Revenue ($)', 'date': 'Date'}
             )
             fig_revenue.update_layout(hovermode='x unified', height=400)
+            _format_plotly_date_xaxis(fig_revenue)
             st.plotly_chart(fig_revenue, use_container_width=True)
 
             # Order type distribution
@@ -463,6 +607,7 @@ def main():
                 hovermode='x unified',
                 height=400
             )
+            _format_plotly_date_xaxis(fig_comparison)
             st.plotly_chart(fig_comparison, use_container_width=True)
 
             # Average order value trend
@@ -475,6 +620,7 @@ def main():
                 labels={'avg_order_value': 'AOV ($)', 'date': 'Date'}
             )
             fig_aov.update_layout(hovermode='x unified', height=400)
+            _format_plotly_date_xaxis(fig_aov)
             st.plotly_chart(fig_aov, use_container_width=True)
 
             # Tips and Discounts
@@ -488,6 +634,7 @@ def main():
                     title="Daily Tips",
                     labels={'tips': 'Tips ($)', 'date': 'Date'}
                 )
+                _format_plotly_date_xaxis(fig_tips)
                 st.plotly_chart(fig_tips, use_container_width=True)
 
             with col2:
@@ -498,6 +645,7 @@ def main():
                     title="Daily Discounts",
                     labels={'discounts': 'Discounts ($)', 'date': 'Date'}
                 )
+                _format_plotly_date_xaxis(fig_discounts)
                 st.plotly_chart(fig_discounts, use_container_width=True)
 
     # PAGE 4: MENU PERFORMANCE

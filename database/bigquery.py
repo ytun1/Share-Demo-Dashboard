@@ -205,6 +205,9 @@ class BigQueryManager:
         Use @param_name in query and passing job_config.query_parameters
         """
         job_config = bigquery.QueryJobConfig()
+        job_config.use_legacy_sql = False
+        # Allows LLM-generated SQL to reference tables as `orders`, `order_items`, etc.
+        job_config.default_dataset = bigquery.DatasetReference(self.project_id, self.dataset_id)
         if params:
             job_config.query_parameters = params
         
